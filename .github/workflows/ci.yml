@@ -120,3 +120,30 @@ jobs:
         run: |
           docker push "${IMAGE_NAME}:${GITHUB_SHA}"
           docker push "${IMAGE_NAME}:latest"
+
+
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, devops-vm]
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-devops-vm
+      cancel-in-progress: false
+    steps:
+      - name: Checkout published commit
+        run: |
+          src=$(mktemp -d "$RUNNER_TEMP/source.XXXXXX")
+          git -C "$src" init -q
+          git -C "$src" fetch --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git -C "$src" checkout -q --detach "$GITHUB_SHA"
+          test "$(git -C "$src" rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "SOURCE_DIR=$src" >> "$GITHUB_ENV"
+      - name: Deploy with Ansible
+        run: |
+          cd "$SOURCE_DIR/ansible"
+          echo "Deploying $GITHUB_SHA"
+          ansible-playbook site.yml -e "app_tag=$GITHUB_SHA" -e ansible_host=127.0.0.1 -e ansible_port=22012
+      - name: Check through Nginx
+        run: curl -fsS --max-time 15 http://127.0.0.1:18080/health
